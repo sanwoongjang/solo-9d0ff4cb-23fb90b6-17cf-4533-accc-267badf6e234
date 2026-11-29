@@ -1,0 +1,11 @@
+.venv/
+.home/
+.pip-cache/
+data/
+**/__pycache__/
+**/*.pyc
+*.db
+*.db-wal
+*.db-shm
+.pytest_cache/
+.DS_Store

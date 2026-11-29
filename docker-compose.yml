@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: debug
+      POSTGRES_PASSWORD: debugpass
+      POSTGRES_DB: debuglogs
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U debug -d debuglogs"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://debug:debugpass@db:5432/debuglogs
+      SAMPLE_BASE_URL: http://127.0.0.1:8000
+    ports:
+      - "8000:8000"
+    # Sample workers are spawned as subprocesses inside this container and
+    # call the API over loopback, so one service is enough.
+    volumes:
+      - ./data:/srv/data
+
+volumes:
+  pgdata:
