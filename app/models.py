@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     DateTime,
     Index,
@@ -92,6 +93,34 @@ class LogEntry(Base):
     __table_args__ = (
         Index("ix_log_entries_job_generated", "job_id", "generated_at"),
         Index("ix_log_entries_job_level", "job_id", "level"),
+    )
+
+
+class Correction(Base):
+    """Audit record of one on-call batch correction.
+
+    A batch of DEBUG lines was stored under the wrong job (two sample runs in
+    parallel, one batch tagged with the other run's job_id), draining that
+    job's DEBUG quota. A correction re-attributes the lines to the right job:
+    each moved line refunds one unit of the source window's quota and charges
+    one unit of the target window's. This row is written in the SAME
+    transaction as the move, so it is an exact ledger of every transfer; a
+    correction that fails validation writes nothing at all.
+    """
+
+    __tablename__ = "corrections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_job_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    target_job_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    source_session_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_session_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Unique log ids actually moved (request duplicates collapse to one).
+    log_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    moved_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
     )
 
 

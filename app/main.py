@@ -15,6 +15,9 @@ from . import services
 from .database import get_sessionmaker, init_db
 from .models import DebugSession, LogEntry, SampleRun
 from .schemas import (
+    CorrectionOut,
+    CorrectionRecordOut,
+    CorrectionRequest,
     DebugOpenRequest,
     DebugSessionOut,
     IngestResultItem,
@@ -141,6 +144,66 @@ def get_active(job_id: str, db: Session = Depends(get_db)):
     if ds is None:
         raise HTTPException(404, f"no ACTIVE debug session for job {job_id!r}")
     return _session_out(ds)
+
+
+# ---------------------------------------------------------------------------
+# On-call corrections (misattributed DEBUG batches)
+# ---------------------------------------------------------------------------
+@app.post(
+    "/api/v1/debug/corrections",
+    response_model=CorrectionOut,
+    tags=["corrections"],
+    summary="Re-attribute a misassigned DEBUG batch to the right job/window",
+    description=(
+        "Two sample runs wrote DEBUG under each other's job_id. Moves the "
+        "given stored log ids from the source job's ACTIVE window to the "
+        "target job's ACTIVE window: ids/content preserved, source quota "
+        "refunded, target quota charged — all-or-nothing. Fails (nothing "
+        "changes) unless both windows are active, every line is billed to "
+        "the source window, every generated_at lies inside the target "
+        "window, and the target has enough remaining quota."
+    ),
+)
+def create_correction(req: CorrectionRequest, db: Session = Depends(get_db)):
+    try:
+        corr, src, tgt, moved_ids, requested = services.correct_logs(
+            db,
+            source_job_id=req.source_job_id,
+            target_job_id=req.target_job_id,
+            log_ids=req.log_ids,
+            note=req.note,
+        )
+    except services.ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
+    return CorrectionOut(
+        id=corr.id,
+        source_job_id=corr.source_job_id,
+        target_job_id=corr.target_job_id,
+        source_session_id=corr.source_session_id,
+        target_session_id=corr.target_session_id,
+        requested=requested,
+        moved=corr.moved_count,
+        log_ids=moved_ids,
+        note=corr.note,
+        created_at=corr.created_at,
+        source_quota_used=src.quota_used,
+        source_quota_remaining=max(0, src.quota_limit - src.quota_used),
+        target_quota_used=tgt.quota_used,
+        target_quota_remaining=max(0, tgt.quota_limit - tgt.quota_used),
+    )
+
+
+@app.get(
+    "/api/v1/debug/corrections",
+    response_model=list[CorrectionRecordOut],
+    tags=["corrections"],
+    summary="List correction audit records (job_id matches either side)",
+)
+def get_corrections(job_id: str | None = None, db: Session = Depends(get_db)):
+    return [
+        CorrectionRecordOut.model_validate(c)
+        for c in services.list_corrections(db, job_id)
+    ]
 
 
 # ---------------------------------------------------------------------------

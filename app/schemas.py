@@ -90,6 +90,76 @@ class LogQueryResponse(BaseModel):
     items: list[LogEntryOut]
 
 
+class CorrectionRequest(BaseModel):
+    """On-call correction: re-attribute misassigned DEBUG lines + quota."""
+
+    source_job_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        examples=["job-2002"],
+        description="Job the batch was wrongly written to (quota was drained).",
+    )
+    target_job_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        examples=["job-1001"],
+        description="Job the batch actually belongs to.",
+    )
+    log_ids: list[int] = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        examples=[[101, 102, 103]],
+        description="Stored log ids to move. Duplicates count once.",
+    )
+    note: str | None = Field(default=None, max_length=512)
+
+    @field_validator("source_job_id", "target_job_id")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("job_id must not be blank")
+        return v
+
+
+class CorrectionOut(BaseModel):
+    """Result of a successful correction, with post-move quota snapshots."""
+
+    id: int
+    source_job_id: str
+    target_job_id: str
+    source_session_id: int
+    target_session_id: int
+    requested: int  # ids in the request, duplicates included
+    moved: int  # unique rows actually moved (== quota units transferred)
+    log_ids: list[int]
+    note: str | None = None
+    created_at: datetime
+    source_quota_used: int
+    source_quota_remaining: int
+    target_quota_used: int
+    target_quota_remaining: int
+
+
+class CorrectionRecordOut(BaseModel):
+    """Persisted audit row (GET list)."""
+
+    id: int
+    source_job_id: str
+    target_job_id: str
+    source_session_id: int
+    target_session_id: int
+    moved_count: int
+    log_ids: list[int]
+    note: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class SampleRunRequest(BaseModel):
     job_id: str = Field(..., min_length=1, max_length=128)
     processes: int = Field(2, ge=1, le=8, description="Local sample processes.")
